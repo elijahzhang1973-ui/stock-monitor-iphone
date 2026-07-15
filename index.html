@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f6f8">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="股票监控">
+  <meta name="format-detection" content="telephone=no">
+  <title>股票监控</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="brand">
+        <img class="brand__icon" src="icons/icon-192.png" alt="">
+        <div class="brand__copy">
+          <h1>股票监控</h1>
+          <time id="clock" aria-live="off">--</time>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="refreshButton" class="icon-command" type="button" aria-label="立即刷新" title="立即刷新">
+          <span class="refresh-glyph" aria-hidden="true">↻</span>
+          <span>刷新</span>
+        </button>
+        <button id="manageButton" class="icon-command" type="button" aria-label="管理股票" title="管理股票">
+          <span class="manage-glyph" aria-hidden="true">☷</span>
+          <span>管理</span>
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <section class="control-band" aria-label="监控设置">
+        <div class="summary-line">
+          <div>
+            <strong id="activeCount">监控 0/20</strong>
+            <span id="connectionStatus" class="status-dot" data-state="idle">准备更新</span>
+          </div>
+          <button id="runningButton" class="quiet-command" type="button">暂停</button>
+        </div>
+
+        <div class="control-row">
+          <div id="intervalControl" class="segmented" role="group" aria-label="刷新间隔">
+            <button type="button" data-interval="1">1秒</button>
+            <button type="button" data-interval="3" aria-pressed="true">3秒</button>
+            <button type="button" data-interval="5">5秒</button>
+          </div>
+          <div id="viewControl" class="segmented" role="group" aria-label="显示模式">
+            <button type="button" data-view="compact" aria-pressed="true">精简</button>
+            <button type="button" data-view="detail">详细</button>
+          </div>
+        </div>
+      </section>
+
+      <aside id="targetBanner" class="target-banner" hidden aria-live="polite">
+        <span class="target-banner__mark" aria-hidden="true">!</span>
+        <span id="targetBannerText"></span>
+        <button id="dismissBanner" type="button" aria-label="关闭提示">×</button>
+      </aside>
+
+      <section id="stockList" class="stock-list" aria-label="股票行情" aria-busy="true"></section>
+
+      <section id="emptyState" class="empty-state" hidden>
+        <div class="empty-state__mark" aria-hidden="true">＋</div>
+        <h2>还没有监控股票</h2>
+        <button id="emptyAddButton" class="primary-command" type="button">添加股票</button>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <span id="lastUpdate">最近更新 --</span>
+      <span>网页行情</span>
+    </footer>
+  </div>
+
+  <section id="manager" class="manager" hidden aria-label="管理股票" aria-modal="true" role="dialog">
+    <div class="manager__backdrop" data-close-manager></div>
+    <div class="manager__panel">
+      <header class="manager__header">
+        <button id="cancelManageButton" class="manager__side-button" type="button">取消</button>
+        <div>
+          <h2>管理股票</h2>
+          <span id="managerCount">0/20</span>
+        </div>
+        <button id="saveManageButton" class="manager__side-button manager__side-button--primary" type="button">完成</button>
+      </header>
+
+      <div class="manager__columns" aria-hidden="true">
+        <span>排序</span>
+        <span>启用</span>
+        <span>股票编号</span>
+        <span>股票名称</span>
+        <span>目标价</span>
+      </div>
+      <div id="managerList" class="manager__list"></div>
+
+      <footer class="manager__footer">
+        <button id="addStockButton" class="primary-command" type="button">
+          <span aria-hidden="true">＋</span>
+          添加股票
+        </button>
+      </footer>
+    </div>
+  </section>
+
+  <div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
+
+  <template id="stockCardTemplate">
+    <article class="stock-card">
+      <header class="stock-card__header">
+        <div class="stock-identity">
+          <div class="stock-title-line">
+            <h2 data-field="name">--</h2>
+            <span class="stock-code" data-field="code">------</span>
+          </div>
+          <span class="quote-time" data-field="updatedAt">行情 --</span>
+        </div>
+        <div class="target-pill" data-field="targetWrap" hidden>
+          <span>目标</span>
+          <strong data-field="targetPrice">--</strong>
+        </div>
+      </header>
+
+      <div class="price-band">
+        <div class="latest-price trend-flat">
+          <span class="trend-arrow" data-field="arrow" aria-hidden="true"></span>
+          <strong data-field="currentPrice">--</strong>
+        </div>
+        <div class="movement trend-flat">
+          <strong data-field="changePercent">--</strong>
+          <span data-field="changeAmount">--</span>
+        </div>
+      </div>
+
+      <dl class="price-grid">
+        <div><dt>昨收</dt><dd data-field="previousClose">--</dd></div>
+        <div><dt>今开</dt><dd data-field="openPrice">--</dd></div>
+        <div><dt>最高</dt><dd data-field="highPrice">--</dd></div>
+        <div><dt>最低</dt><dd data-field="lowPrice">--</dd></div>
+      </dl>
+
+      <dl class="activity-grid">
+        <div data-alert-field="amount"><dt>成交额(亿)</dt><dd data-field="amount">--</dd></div>
+        <div data-alert-field="volume"><dt>成交量</dt><dd data-field="volume">--</dd></div>
+      </dl>
+
+      <dl class="detail-grid">
+        <div><dt>换手率</dt><dd data-field="turnoverRate">--</dd></div>
+        <div><dt>委比</dt><dd data-field="commissionRatio">--</dd></div>
+        <div><dt>委差</dt><dd data-field="commissionDiff">--</dd></div>
+        <div><dt>量比</dt><dd data-field="volumeRatio">--</dd></div>
+      </dl>
+    </article>
+  </template>
+
+  <script src="app.js" defer></script>
+  <script src="touch-fix.js" defer></script>
+</body>
+</html>
