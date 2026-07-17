@@ -26,6 +26,12 @@ const state = {
   timer: null,
   toastTimer: null,
   managerDraft: [],
+  cockpit: null,
+  cockpitLoadIssue: null,
+  cockpitExpanded: new Map(),
+  cockpitEditorMode: "summary",
+  cockpitEditorCode: "",
+  cockpitEditorOpener: null,
 };
 
 const elements = {};
@@ -35,12 +41,15 @@ document.addEventListener("DOMContentLoaded", init);
 function init() {
   cacheElements();
   loadState();
+  loadCockpitStateData();
   bindEvents();
   applySavedControls();
+  renderCockpitSummary();
   renderStocks();
   tickClock();
   window.setInterval(tickClock, 1000);
   restartPolling(true);
+  if (state.cockpitLoadIssue) showToast(state.cockpitLoadIssue, 4200);
 
   if ("serviceWorker" in navigator && location.protocol === "https:") {
     navigator.serviceWorker.register("sw.js").catch(() => {});
@@ -54,7 +63,13 @@ function cacheElements() {
     "targetBannerText", "dismissBanner", "stockList", "emptyState",
     "emptyAddButton", "lastUpdate", "manager", "managerCount", "managerList",
     "cancelManageButton", "saveManageButton", "addStockButton", "toast",
-    "stockCardTemplate",
+    "stockCardTemplate", "cockpitSummary", "editCockpitSummaryButton",
+    "cockpitMarketStatus", "cockpitMainTheme", "cockpitAccountRisk",
+    "cockpitPositionCount", "cockpitWatchCount", "cockpitUpdatedAt",
+    "editCockpitFromManagerButton", "cockpitEditor", "cockpitEditorTitle",
+    "cockpitEditorContext", "cockpitEditorError", "cancelCockpitButton",
+    "saveCockpitButton", "cockpitSummaryForm", "cockpitStockForm",
+    "cockpitStockSelect",
   ];
   ids.forEach((id) => { elements[id] = document.getElementById(id); });
 }
@@ -69,6 +84,26 @@ function bindEvents() {
   elements.dismissBanner.addEventListener("click", () => { elements.targetBanner.hidden = true; });
   elements.runningButton.addEventListener("click", toggleRunning);
   elements.manager.querySelector("[data-close-manager]").addEventListener("click", closeManager);
+  elements.editCockpitSummaryButton.addEventListener("click", (event) => {
+    openCockpitSummaryEditor(event.currentTarget);
+  });
+  elements.editCockpitFromManagerButton.addEventListener("click", (event) => {
+    openStockCockpitEditor("", event.currentTarget);
+  });
+  elements.cancelCockpitButton.addEventListener("click", closeCockpitEditor);
+  elements.saveCockpitButton.addEventListener("click", saveCockpitEditor);
+  elements.cockpitEditor.querySelector("[data-close-cockpit-editor]")
+    .addEventListener("click", closeCockpitEditor);
+  elements.cockpitStockSelect.addEventListener("change", () => {
+    fillStockCockpitForm(elements.cockpitStockSelect.value);
+  });
+  elements.stockList.addEventListener("click", handleStockCockpitAction);
+  [elements.cockpitSummaryForm, elements.cockpitStockForm].forEach((form) => {
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      saveCockpitEditor();
+    });
+  });
 
   elements.intervalControl.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-interval]");
@@ -86,6 +121,7 @@ function bindEvents() {
     setPressed(elements.viewControl, button);
     document.body.dataset.view = state.view;
     saveState();
+    renderStocks();
   });
 
   document.addEventListener("visibilitychange", () => {
@@ -212,6 +248,7 @@ function createStockCard(stock, quote) {
   const smartAlert = quote ? isSmartAlert(quote) : false;
 
   card.dataset.stockId = stock.id;
+  card.dataset.stockCode = stock.code;
   card.classList.toggle("is-target-alert", targetReached);
   card.classList.toggle("is-smart-alert", smartAlert);
   set("name", stock.name || quote?.name || "待获取名称");
@@ -246,6 +283,7 @@ function createStockCard(stock, quote) {
   card.querySelectorAll("[data-alert-field]").forEach((cell) => {
     cell.classList.toggle("is-volume-alert", volumeAlert && !smartAlert);
   });
+  renderStockCockpit(card, stock, quote, set);
 
   return card;
 }
@@ -667,6 +705,367 @@ function bindDragHandle(handle, row) {
 
   handle.addEventListener("pointerup", finish);
   handle.addEventListener("pointercancel", finish);
+}
+
+function cockpitApi() {
+  return window.StockCockpit || null;
+}
+
+function emptyCockpitState() {
+  return {
+    schemaVersion: 1,
+    summary: {
+      marketStatus: "",
+      mainTheme: "",
+      accountRisk: "",
+      positionCount: null,
+      watchCount: null,
+      updatedAt: "",
+    },
+    stocksByCode: {},
+  };
+}
+
+function loadCockpitStateData() {
+  const api = cockpitApi();
+  if (!api) {
+    state.cockpit = emptyCockpitState();
+    state.cockpitLoadIssue = "驾驶舱模块未加载，行情监控仍可继续使用。";
+    console.warn(state.cockpitLoadIssue);
+    return;
+  }
+
+  const loaded = api.loadState();
+  state.cockpit = loaded.state;
+  state.cockpitLoadIssue = loaded.issue;
+  if (loaded.issue) console.warn(loaded.issue, loaded.error || "");
+}
+
+function renderCockpitSummary() {
+  const summary = state.cockpit?.summary || emptyCockpitState().summary;
+  elements.cockpitMarketStatus.textContent = displayCockpitText(summary.marketStatus);
+  elements.cockpitMainTheme.textContent = displayCockpitText(summary.mainTheme);
+  elements.cockpitAccountRisk.textContent = displayCockpitText(summary.accountRisk);
+  elements.cockpitPositionCount.textContent = formatCockpitCount(summary.positionCount);
+  elements.cockpitWatchCount.textContent = formatCockpitCount(summary.watchCount);
+  elements.cockpitUpdatedAt.textContent = formatCockpitDateTime(summary.updatedAt);
+}
+
+function renderStockCockpit(card, stock, quote, set) {
+  const api = cockpitApi();
+  const record = api
+    ? api.getStockRecord(state.cockpit, stock.code)
+    : {};
+  const calculated = api
+    ? api.calculatePosition(record, quote?.currentPrice)
+    : { marketValue: null, profitAmount: null, profitPercent: null, t1Notice: "" };
+
+  set("cockpitHeadline", stockCockpitHeadline(record));
+  set("marketValue", formatCockpitMoney(calculated.marketValue));
+  set("profitAmount", formatCockpitMoney(calculated.profitAmount, true));
+  set("profitPercent", formatCockpitRatio(calculated.profitPercent));
+  set("positionQty", formatCockpitCount(record.positionQty));
+  set("sellableQty", formatCockpitCount(record.sellableQty));
+  set("costPrice", formatPrice(record.costPrice));
+  set("buyDate", displayCockpitText(record.buyDate));
+  set("cockpitStatus", displayCockpitText(record.status));
+  set("cockpitRole", displayCockpitText(record.role));
+  set("riskNote", displayCockpitText(record.riskNote));
+  set("currentAction", displayCockpitText(record.currentAction));
+  set("pendingValidation", displayCockpitText(record.pendingValidation));
+  set("userNote", displayCockpitText(record.userNote));
+
+  setCockpitTrend(card.querySelector('[data-field="profitAmount"]'), calculated.profitAmount);
+  setCockpitTrend(card.querySelector('[data-field="profitPercent"]'), calculated.profitPercent);
+
+  const notice = card.querySelector('[data-field="t1Notice"]');
+  notice.textContent = calculated.t1Notice;
+  notice.hidden = !calculated.t1Notice;
+
+  const toggle = card.querySelector('[data-action="toggle-cockpit"]');
+  const body = card.querySelector('[data-field="cockpitBody"]');
+  const regionId = `cockpit-${String(stock.id).replace(/[^a-z0-9_-]/gi, "")}`;
+  body.id = regionId;
+  toggle.setAttribute("aria-controls", regionId);
+  const savedExpansion = state.cockpitExpanded.get(stock.code);
+  setCockpitExpanded(card, savedExpansion ?? state.view === "detail");
+}
+
+function stockCockpitHeadline(record) {
+  const parts = [];
+  if (record?.positionQty !== null && record?.positionQty !== undefined) {
+    parts.push(`持仓 ${formatCockpitCount(record.positionQty)}`);
+  }
+  if (record?.status) parts.push(record.status);
+  if (!parts.length && record?.role) parts.push(record.role);
+  return parts.length ? parts.slice(0, 2).join(" · ") : "未录入";
+}
+
+function setCockpitExpanded(card, expanded) {
+  const toggle = card.querySelector('[data-action="toggle-cockpit"]');
+  const body = card.querySelector('[data-field="cockpitBody"]');
+  toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+  body.hidden = !expanded;
+  card.querySelector('[data-field="cockpitSection"]')?.classList.toggle("is-expanded", expanded);
+}
+
+function handleStockCockpitAction(event) {
+  const action = event.target.closest("[data-action]");
+  if (!action) return;
+  const card = action.closest(".stock-card");
+  if (!card) return;
+  const code = card.dataset.stockCode;
+
+  if (action.dataset.action === "toggle-cockpit") {
+    const expanded = action.getAttribute("aria-expanded") !== "true";
+    state.cockpitExpanded.set(code, expanded);
+    setCockpitExpanded(card, expanded);
+    return;
+  }
+  if (action.dataset.action === "edit-stock-cockpit") {
+    openStockCockpitEditor(code, action);
+  }
+}
+
+function openCockpitSummaryEditor(opener) {
+  if (!cockpitApi()) {
+    showToast("驾驶舱暂时不可用，行情监控不受影响");
+    return;
+  }
+  state.cockpitEditorMode = "summary";
+  state.cockpitEditorCode = "";
+  state.cockpitEditorOpener = opener || null;
+  clearCockpitEditorErrors();
+  elements.cockpitEditorTitle.textContent = "编辑驾驶舱";
+  elements.cockpitEditorContext.textContent = "市场与账户摘要";
+  elements.cockpitSummaryForm.hidden = false;
+  elements.cockpitStockForm.hidden = true;
+  setCockpitFormValues(elements.cockpitSummaryForm, state.cockpit.summary);
+  showCockpitEditor(elements.cockpitSummaryForm);
+}
+
+function openStockCockpitEditor(code, opener) {
+  const api = cockpitApi();
+  if (!api) {
+    showToast("驾驶舱暂时不可用，行情监控不受影响");
+    return;
+  }
+  const stocks = state.stocks.filter((stock) => /^\d{6}$/.test(stock.code));
+  if (!stocks.length) {
+    showToast("请先添加股票");
+    return;
+  }
+
+  state.cockpitEditorMode = "stock";
+  state.cockpitEditorOpener = opener || null;
+  clearCockpitEditorErrors();
+  elements.cockpitEditorTitle.textContent = "编辑个股记录";
+  elements.cockpitEditorContext.textContent = "账户与人工判断";
+  elements.cockpitSummaryForm.hidden = true;
+  elements.cockpitStockForm.hidden = false;
+  elements.cockpitStockSelect.replaceChildren();
+  stocks.forEach((stock) => {
+    const option = document.createElement("option");
+    option.value = stock.code;
+    option.textContent = `${stock.name || "未命名"} · ${stock.code}`;
+    elements.cockpitStockSelect.append(option);
+  });
+
+  const selectedCode = stocks.some((stock) => stock.code === code) ? code : stocks[0].code;
+  elements.cockpitStockSelect.value = selectedCode;
+  fillStockCockpitForm(selectedCode);
+  showCockpitEditor(elements.cockpitStockForm);
+}
+
+function showCockpitEditor(activeForm) {
+  elements.cockpitEditor.hidden = false;
+  document.body.classList.add("modal-open");
+  window.setTimeout(() => {
+    activeForm.querySelector("input:not([type='hidden']), select, textarea")?.focus();
+  }, 0);
+}
+
+function closeCockpitEditor() {
+  elements.cockpitEditor.hidden = true;
+  clearCockpitEditorErrors();
+  if (elements.manager.hidden) document.body.classList.remove("modal-open");
+  const opener = state.cockpitEditorOpener;
+  state.cockpitEditorOpener = null;
+  if (opener?.isConnected) opener.focus();
+}
+
+function fillStockCockpitForm(code) {
+  const api = cockpitApi();
+  if (!api) return;
+  state.cockpitEditorCode = code;
+  const record = api.getStockRecord(state.cockpit, code);
+  setCockpitFormValues(elements.cockpitStockForm, record);
+  elements.cockpitStockSelect.value = code;
+  clearCockpitEditorErrors();
+}
+
+function setCockpitFormValues(form, values) {
+  form.querySelectorAll("[data-cockpit-input]").forEach((control) => {
+    const key = control.dataset.cockpitInput;
+    if (key === "stockCode") return;
+    const value = values?.[key];
+    control.value = value === null || value === undefined ? "" : String(value);
+  });
+}
+
+function readCockpitForm(form) {
+  const values = {};
+  form.querySelectorAll("[data-cockpit-input]").forEach((control) => {
+    const key = control.dataset.cockpitInput;
+    if (key !== "stockCode") values[key] = control.value;
+  });
+  return values;
+}
+
+function cloneCockpitState() {
+  return JSON.parse(JSON.stringify(state.cockpit || emptyCockpitState()));
+}
+
+function saveCockpitEditor() {
+  const api = cockpitApi();
+  if (!api) return;
+  clearCockpitEditorErrors();
+
+  let legacyBefore;
+  try {
+    legacyBefore = localStorage.getItem(STORAGE_KEY);
+  } catch (_) {
+    showCockpitEditorError("无法核对原监控设置，本次未保存。");
+    return;
+  }
+
+  const nextState = cloneCockpitState();
+  let validation;
+  if (state.cockpitEditorMode === "summary") {
+    validation = api.validateSummary(readCockpitForm(elements.cockpitSummaryForm));
+    if (!validation.valid) {
+      showCockpitFieldErrors(elements.cockpitSummaryForm, validation.errors);
+      return;
+    }
+    nextState.summary = validation.value;
+  } else {
+    const code = api.normalizeCode(state.cockpitEditorCode);
+    if (!code) {
+      showCockpitEditorError("请选择有效股票。");
+      return;
+    }
+    const existing = api.getStockRecord(state.cockpit, code);
+    validation = api.validateStock({ ...existing, ...readCockpitForm(elements.cockpitStockForm) });
+    if (!validation.valid) {
+      showCockpitFieldErrors(elements.cockpitStockForm, validation.errors);
+      return;
+    }
+    nextState.stocksByCode[code] = validation.value;
+  }
+
+  let saved;
+  try {
+    saved = api.saveState(nextState);
+  } catch (error) {
+    console.warn("驾驶舱保存失败", error);
+    showCockpitEditorError("驾驶舱保存失败，请检查浏览器存储后重试。");
+    return;
+  }
+
+  let legacyAfter;
+  try {
+    legacyAfter = localStorage.getItem(STORAGE_KEY);
+  } catch (_) {
+    showCockpitEditorError("无法复核原监控设置，编辑器保持打开。");
+    return;
+  }
+  if (legacyAfter !== legacyBefore) {
+    console.error("驾驶舱保存期间原监控设置发生变化");
+    showCockpitEditorError("原监控设置发生变化，编辑器保持打开。");
+    return;
+  }
+
+  state.cockpit = saved;
+  renderCockpitSummary();
+  renderStocks();
+  closeCockpitEditor();
+  showToast("驾驶舱记录已保存");
+}
+
+function clearCockpitEditorErrors() {
+  elements.cockpitEditorError.hidden = true;
+  elements.cockpitEditorError.textContent = "";
+  elements.cockpitEditor.querySelectorAll(".field-error").forEach((error) => error.remove());
+  elements.cockpitEditor.querySelectorAll("[aria-invalid='true']").forEach((control) => {
+    control.removeAttribute("aria-invalid");
+  });
+}
+
+function showCockpitEditorError(message) {
+  elements.cockpitEditorError.textContent = message;
+  elements.cockpitEditorError.hidden = false;
+}
+
+function showCockpitFieldErrors(form, errors) {
+  const entries = Object.entries(errors);
+  entries.forEach(([field, message]) => {
+    const wrapper = form.querySelector(`[data-field-wrap="${field}"]`);
+    const control = wrapper?.querySelector("[data-cockpit-input]");
+    if (!wrapper || !control) return;
+    control.setAttribute("aria-invalid", "true");
+    const error = document.createElement("small");
+    error.className = "field-error";
+    error.textContent = message;
+    wrapper.append(error);
+  });
+  showCockpitEditorError(entries[0]?.[1] || "请检查填写内容。");
+  form.querySelector("[aria-invalid='true']")?.focus();
+}
+
+function displayCockpitText(value) {
+  const text = String(value ?? "").trim();
+  return text || "--";
+}
+
+function formatCockpitCount(value) {
+  const number = numberValue(value);
+  return number === null ? "--" : Math.round(number).toLocaleString("zh-CN");
+}
+
+function formatCockpitMoney(value, signed = false) {
+  const number = numberValue(value);
+  if (number === null) return "--";
+  const normalized = Math.abs(number) < 0.005 ? 0 : number;
+  const formatted = Math.abs(normalized).toLocaleString("zh-CN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  if (!signed || normalized === 0) return normalized < 0 ? `-${formatted}` : formatted;
+  return `${normalized > 0 ? "+" : "-"}${formatted}`;
+}
+
+function formatCockpitRatio(value) {
+  const number = numberValue(value);
+  if (number === null) return "--";
+  const normalized = Math.abs(number) < 0.005 ? 0 : number;
+  if (normalized === 0) return "0.00%";
+  return `${normalized > 0 ? "+" : ""}${normalized.toFixed(2)}%`;
+}
+
+function formatCockpitDateTime(value) {
+  const text = String(value ?? "").trim();
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (!match) return "--";
+  const seconds = match[6] ? `:${match[6]}` : "";
+  return `${match[1]}年${Number(match[2])}月${Number(match[3])}日 ${match[4]}:${match[5]}${seconds}`;
+}
+
+function setCockpitTrend(element, value) {
+  if (!element) return;
+  const number = numberValue(value);
+  const trend = number === null || number === 0 ? "flat" : number > 0 ? "rise" : "fall";
+  element.classList.remove("trend-rise", "trend-fall", "trend-flat");
+  element.classList.add(`trend-${trend}`);
 }
 
 function showToast(message, duration = 2600) {

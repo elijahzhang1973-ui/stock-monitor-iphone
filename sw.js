@@ -1,10 +1,11 @@
 "use strict";
 
-const CACHE_NAME = "stock-monitor-ios-v2";
+const CACHE_NAME = "stock-monitor-ios-v3";
 const APP_FILES = [
   "./",
   "./index.html",
   "./styles.css",
+  "./cockpit.js",
   "./app.js",
   "./touch-fix.js",
   "./manifest.webmanifest",

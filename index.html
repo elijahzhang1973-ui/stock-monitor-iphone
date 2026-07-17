@@ -59,6 +59,24 @@
         </div>
       </section>
 
+      <section id="cockpitSummary" class="cockpit-summary" aria-labelledby="cockpitSummaryTitle">
+        <header class="cockpit-summary__header">
+          <div>
+            <h2 id="cockpitSummaryTitle">交易驾驶舱</h2>
+            <span>人工记录</span>
+          </div>
+          <button id="editCockpitSummaryButton" class="quiet-command" type="button">编辑</button>
+        </header>
+        <dl class="cockpit-summary__grid">
+          <div><dt>市场状态</dt><dd id="cockpitMarketStatus">--</dd></div>
+          <div><dt>当前主线</dt><dd id="cockpitMainTheme">--</dd></div>
+          <div><dt>账户风险</dt><dd id="cockpitAccountRisk">--</dd></div>
+          <div><dt>持仓数量</dt><dd id="cockpitPositionCount">--</dd></div>
+          <div><dt>观察数量</dt><dd id="cockpitWatchCount">--</dd></div>
+          <div><dt>驾驶舱更新</dt><dd id="cockpitUpdatedAt">--</dd></div>
+        </dl>
+      </section>
+
       <aside id="targetBanner" class="target-banner" hidden aria-live="polite">
         <span class="target-banner__mark" aria-hidden="true">!</span>
         <span id="targetBannerText"></span>
@@ -102,6 +120,7 @@
       <div id="managerList" class="manager__list"></div>
 
       <footer class="manager__footer">
+        <button id="editCockpitFromManagerButton" class="secondary-command" type="button">驾驶舱录入</button>
         <button id="addStockButton" class="primary-command" type="button">
           <span aria-hidden="true">＋</span>
           添加股票
@@ -157,9 +176,135 @@
         <div><dt>委差</dt><dd data-field="commissionDiff">--</dd></div>
         <div><dt>量比</dt><dd data-field="volumeRatio">--</dd></div>
       </dl>
+
+      <section class="stock-cockpit" data-field="cockpitSection">
+        <button class="stock-cockpit__toggle" data-action="toggle-cockpit" type="button" aria-expanded="false">
+          <span>账户与判断</span>
+          <span class="stock-cockpit__headline" data-field="cockpitHeadline">未录入</span>
+          <span class="stock-cockpit__chevron" aria-hidden="true">⌄</span>
+        </button>
+        <div class="stock-cockpit__body" data-field="cockpitBody" hidden>
+          <dl class="cockpit-metrics">
+            <div><dt>当前市值</dt><dd data-field="marketValue">--</dd></div>
+            <div><dt>浮动盈亏</dt><dd data-field="profitAmount">--</dd></div>
+            <div><dt>浮盈亏比例</dt><dd data-field="profitPercent">--</dd></div>
+          </dl>
+          <dl class="cockpit-account-grid">
+            <div><dt>持仓数量</dt><dd data-field="positionQty">--</dd></div>
+            <div><dt>可卖数量</dt><dd data-field="sellableQty">--</dd></div>
+            <div><dt>持仓成本</dt><dd data-field="costPrice">--</dd></div>
+            <div><dt>买入日期</dt><dd data-field="buyDate">--</dd></div>
+          </dl>
+          <p class="t1-notice" data-field="t1Notice" hidden></p>
+          <dl class="cockpit-judgement-grid">
+            <div><dt>状态</dt><dd data-field="cockpitStatus">--</dd></div>
+            <div><dt>角色</dt><dd data-field="cockpitRole">--</dd></div>
+            <div><dt>风险说明</dt><dd data-field="riskNote">--</dd></div>
+            <div><dt>当前动作（人工记录）</dt><dd data-field="currentAction">--</dd></div>
+            <div><dt>待验证事项</dt><dd data-field="pendingValidation">--</dd></div>
+            <div><dt>用户备注</dt><dd data-field="userNote">--</dd></div>
+          </dl>
+          <div class="stock-cockpit__actions">
+            <button class="quiet-command" data-action="edit-stock-cockpit" type="button">编辑记录</button>
+          </div>
+        </div>
+      </section>
     </article>
   </template>
 
+  <section id="cockpitEditor" class="cockpit-editor" hidden aria-labelledby="cockpitEditorTitle" aria-modal="true" role="dialog">
+    <div class="cockpit-editor__backdrop" data-close-cockpit-editor></div>
+    <div class="cockpit-editor__panel">
+      <header class="cockpit-editor__header">
+        <button id="cancelCockpitButton" class="manager__side-button" type="button">取消</button>
+        <div>
+          <h2 id="cockpitEditorTitle">编辑驾驶舱</h2>
+          <span id="cockpitEditorContext">人工记录</span>
+        </div>
+        <button id="saveCockpitButton" class="manager__side-button manager__side-button--primary" type="button">保存</button>
+      </header>
+
+      <div class="cockpit-editor__content">
+        <p id="cockpitEditorError" class="cockpit-editor__error" hidden role="alert"></p>
+
+        <form id="cockpitSummaryForm" class="cockpit-form" novalidate>
+          <label class="form-field" data-field-wrap="marketStatus">
+            <span>市场状态</span>
+            <input data-cockpit-input="marketStatus" type="text" maxlength="24" autocomplete="off">
+          </label>
+          <label class="form-field form-field--wide" data-field-wrap="mainTheme">
+            <span>当前主线</span>
+            <input data-cockpit-input="mainTheme" type="text" maxlength="60" autocomplete="off">
+          </label>
+          <label class="form-field form-field--wide" data-field-wrap="accountRisk">
+            <span>账户风险</span>
+            <textarea data-cockpit-input="accountRisk" maxlength="120" rows="3"></textarea>
+          </label>
+          <label class="form-field" data-field-wrap="positionCount">
+            <span>持仓数量</span>
+            <input data-cockpit-input="positionCount" type="number" min="0" step="1" inputmode="numeric">
+          </label>
+          <label class="form-field" data-field-wrap="watchCount">
+            <span>观察数量</span>
+            <input data-cockpit-input="watchCount" type="number" min="0" step="1" inputmode="numeric">
+          </label>
+          <label class="form-field form-field--wide" data-field-wrap="updatedAt">
+            <span>更新时间</span>
+            <input data-cockpit-input="updatedAt" type="datetime-local">
+          </label>
+        </form>
+
+        <form id="cockpitStockForm" class="cockpit-form" novalidate hidden>
+          <label class="form-field form-field--wide" data-field-wrap="stockCode">
+            <span>股票</span>
+            <select id="cockpitStockSelect" data-cockpit-input="stockCode"></select>
+          </label>
+          <label class="form-field" data-field-wrap="positionQty">
+            <span>持仓数量</span>
+            <input data-cockpit-input="positionQty" type="number" min="0" step="1" inputmode="numeric">
+          </label>
+          <label class="form-field" data-field-wrap="sellableQty">
+            <span>可卖数量</span>
+            <input data-cockpit-input="sellableQty" type="number" min="0" step="1" inputmode="numeric">
+          </label>
+          <label class="form-field" data-field-wrap="costPrice">
+            <span>持仓成本</span>
+            <input data-cockpit-input="costPrice" type="number" min="0" step="0.001" inputmode="decimal">
+          </label>
+          <label class="form-field" data-field-wrap="buyDate">
+            <span>买入日期</span>
+            <input data-cockpit-input="buyDate" type="date">
+          </label>
+          <label class="form-field" data-field-wrap="status">
+            <span>状态</span>
+            <input data-cockpit-input="status" type="text" maxlength="24" autocomplete="off">
+          </label>
+          <label class="form-field" data-field-wrap="role">
+            <span>角色</span>
+            <input data-cockpit-input="role" type="text" maxlength="24" autocomplete="off">
+          </label>
+          <label class="form-field form-field--wide" data-field-wrap="riskNote">
+            <span>风险说明</span>
+            <textarea data-cockpit-input="riskNote" maxlength="300" rows="3"></textarea>
+          </label>
+          <label class="form-field form-field--wide" data-field-wrap="currentAction">
+            <span>当前动作（人工记录）</span>
+            <textarea data-cockpit-input="currentAction" maxlength="120" rows="2"></textarea>
+          </label>
+          <label class="form-field form-field--wide" data-field-wrap="pendingValidation">
+            <span>待验证事项</span>
+            <textarea data-cockpit-input="pendingValidation" maxlength="300" rows="3"></textarea>
+          </label>
+          <label class="form-field form-field--wide" data-field-wrap="userNote">
+            <span>用户备注</span>
+            <textarea data-cockpit-input="userNote" maxlength="500" rows="4"></textarea>
+          </label>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <script src="cockpit.js" defer></script>
   <script src="app.js" defer></script>
   <script src="touch-fix.js" defer></script>
 </body>
